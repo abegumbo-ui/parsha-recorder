@@ -49,6 +49,8 @@ public final class Library {
         audioDir = new File(root, "audio");
         index = new File(root, "library.json");
         audioDir.mkdirs();
+        File[] stale = root.listFiles((d, n) -> n.startsWith("merge-"));   // leftovers from an interrupted "add to recording"
+        if (stale != null) for (File f : stale) f.delete();
         load();
     }
 
@@ -100,6 +102,30 @@ public final class Library {
     }
 
     public synchronized void move(Rec r, String folder) { r.folder = folder; save(); }
+
+    /**
+     * Joins {@code extra} onto the end of this recording's audio (and its file-manager copy). The join is written to a temp
+     * file and checked before it replaces anything, so on any failure the recording stays exactly as it was (returns false).
+     */
+    public boolean append(Rec r, File extra) {
+        File base = audioFile(r.id);
+        File out = new File(root, "merge-" + r.id.substring(0, 8) + ".tmp");
+        try {
+            if (!base.exists() || !extra.exists()) return false;
+            long totalUs = Merger.join(base, extra, out);
+            if (!Merger.playable(out, totalUs)) { out.delete(); return false; }
+            synchronized (this) {
+                if (!recs.contains(r) || !out.renameTo(base)) { out.delete(); return false; }
+                r.durationMs = totalUs / 1000;
+                save();
+            }
+            if (r.mirror != null && !r.mirror.isEmpty()) Mirror.replace(ctx, r.mirror, base);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            out.delete();
+            return false;
+        }
+    }
 
     public synchronized void delete(Rec r) {
         recs.remove(r);

@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
     // recording
     private MediaRecorder recorder;
     private Library.Rec curRec;
+    private Library.Rec appendTo;   // non-null while recording a clip to add to an existing recording
     private long accumMs, segStart;
     private boolean paused;
     private Glyph pulse;
@@ -1135,6 +1136,12 @@ public class MainActivity extends Activity {
         info.addView(t);
         info.addView(text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(r.createdMs)) + "  ·  " + fmt(r.durationMs), 13, C_SUB, false));
         top.addView(info, lp(0, -2, 1, 0, 0, 4, 0));
+        TextView add = text("＋", 26, C_RED, true);
+        add.setGravity(Gravity.CENTER);
+        press(add, C_SOFT, 22, C_RED, 1.5f);
+        add.setContentDescription("Add to this recording");
+        add.setOnClickListener(v -> startAppend(r));
+        top.addView(add, lp(dp(44), dp(44), 0, 0, 0, 4, 0));
         top.addView(iconButton(new Glyph(this, Glyph.MORE, C_SUB), 44, v -> rowMenu(v, r)));
         card.addView(top);
 
@@ -1260,6 +1267,14 @@ public class MainActivity extends Activity {
         recordNowIfAsked(i, false);
     }
 
+    /** Records a new clip that gets joined onto the end of {@code r} when saved. */
+    private void startAppend(Library.Rec r) {
+        if (recorder != null) return;
+        stopPlayback();
+        appendTo = r;
+        startRecording(r.folder);
+    }
+
     private void startRecording(String folderKey) {
         if (recorder != null) return;
         if (Catalog.get(folderKey) == null) folderKey = "g_general";
@@ -1286,6 +1301,7 @@ public class MainActivity extends Activity {
             releaseRecorder();
             lib.audioFile(curRec.id).delete();
             curRec = null;
+            appendTo = null;
             return;
         }
         accumMs = 0;
@@ -1307,7 +1323,7 @@ public class MainActivity extends Activity {
         }
         if (code == REQ_MIC) {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && pendingFolder != null) startRecording(pendingFolder);
-            else toast("Microphone permission is needed to record.");
+            else { appendTo = null; toast("Microphone permission is needed to record."); }
         }
     }
 
@@ -1340,7 +1356,8 @@ public class MainActivity extends Activity {
 
     /** Back to wherever the recording was started from. */
     private void leaveRecording() {
-        cur = origin != null && origin.s != Screen.RECORDING && origin.s != Screen.REVIEW ? origin : new Dest(Screen.HOME, null);
+        appendTo = null;
+        cur =origin != null && origin.s != Screen.RECORDING && origin.s != Screen.REVIEW ? origin : new Dest(Screen.HOME, null);
         render();
     }
 
@@ -1352,11 +1369,11 @@ public class MainActivity extends Activity {
         page.setGravity(Gravity.CENTER_HORIZONTAL);
         page.setPadding(dp(24), dp(24), dp(24), dp(24));
 
-        page.addView(text("RECORDING INTO", 12, C_SUB, true), lp(-2, -2, 0, 0, 8, 0, 0));
+        page.addView(text(appendTo != null ? "ADDING TO RECORDING" : "RECORDING INTO", 12, C_SUB, true), lp(-2, -2, 0, 0, 8, 0, 0));
         TextView name = text(f.en, 30, C_INK, true);
         name.setGravity(Gravity.CENTER);
         page.addView(name);
-        page.addView(text(f.he, 20, C_SUB, false));
+        page.addView(text(appendTo != null ? titleOf(appendTo) : f.he, 20, C_SUB, false));
 
         page.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
 
@@ -1432,6 +1449,14 @@ public class MainActivity extends Activity {
         LinearLayout page = vbox();
         page.setPadding(dp(24), dp(24), dp(24), dp(24));
 
+        if (appendTo != null) {
+            // Adding to an existing recording: no folder or name to choose, it keeps its own.
+            titleEdit = null;
+            page.addView(text("ADD TO RECORDING", 12, C_SUB, true));
+            TextView at = text(titleOf(appendTo) + "  ·  " + Catalog.location(appendTo.folder), 22, C_INK, true);
+            at.setPadding(0, 0, 0, dp(14));
+            page.addView(at);
+        } else {
         page.addView(text("SAVE TO", 12, C_SUB, true));
         page.addView(text(f.en + "   " + f.he, 22, C_INK, true));
         TextView change = text("Change folder", 15, C_ACCENT, true);
@@ -1448,6 +1473,7 @@ public class MainActivity extends Activity {
         titleEdit.setSingleLine(true);
         titleEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         page.addView(titleEdit, lp(-1, -2, 0, 0, 0, 0, 14));
+        }
 
         LinearLayout listen = vbox();
         listen.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -1460,7 +1486,7 @@ public class MainActivity extends Activity {
         play.setOnClickListener(v -> togglePlay(curRec.id, lib.audioFile(curRec.id), this::showReview));
         lr.addView(play, lp(dp(60), dp(60), 0, 0, 0, 12, 0));
         LinearLayout li = vbox();
-        li.addView(text("Listen first", 17, C_INK, true));
+        li.addView(text(appendTo != null ? "Listen to what you added" : "Listen first", 17, C_INK, true));
         TextView tm = text(fmt(curRec.durationMs) + " recorded", 13, C_SUB, false);
         li.addView(tm);
         lr.addView(li, lp(0, -2, 1, 0, 0, 0, 0));
@@ -1480,16 +1506,18 @@ public class MainActivity extends Activity {
 
         page.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
 
-        TextView save = text("Save", 20, 0xFFFFFFFF, true);
+        TextView save = text(appendTo != null ? "Add to recording" : "Save", 20, 0xFFFFFFFF, true);
         save.setGravity(Gravity.CENTER);
         press(save, C_ACCENT, 18, 0);
-        save.setOnClickListener(v -> saveReview(titleEdit.getText().toString().trim()));
+        save.setOnClickListener(v -> saveReview(titleEdit == null ? null : titleEdit.getText().toString().trim()));
         page.addView(save, lp(-1, dp(60), 0, 0, 0, 0, 10));
 
         TextView discard = text("Discard", 17, C_RED, true);
         discard.setGravity(Gravity.CENTER);
         press(discard, 0x00000000, 18, C_RED);
-        discard.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Discard this recording?")
+        discard.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle(appendTo != null ? "Discard what you just recorded?" : "Discard this recording?")
+                .setMessage(appendTo != null ? "The original recording stays as it was." : null)
                 .setPositiveButton("Discard", (d, w) -> {
                     stopPlayback();
                     if (curRec != null) lib.audioFile(curRec.id).delete();
@@ -1505,6 +1533,25 @@ public class MainActivity extends Activity {
     private void saveReview(String title) {
         if (curRec == null) return;
         stopPlayback();
+        if (appendTo != null) {
+            final Library.Rec target = appendTo, extra = curRec;
+            curRec = null;
+            titleEdit = null;
+            leaveRecording();   // clears appendTo
+            toast("Adding to " + titleOf(target) + "…");
+            new Thread(() -> {
+                boolean ok = lib.append(target, lib.audioFile(extra.id));
+                if (ok) lib.audioFile(extra.id).delete();
+                else lib.commit(extra);   // never lose the new part: keep it as its own recording
+                ui.post(() -> {
+                    toast(ok ? "Added to " + titleOf(target) + ". It is now " + fmt(target.durationMs) + " long."
+                            : "Could not join them, so what you recorded was saved as its own recording.");
+                    if (!ok) syncMirrorsAsync();
+                    if (cur.s == Screen.FOLDER) render();
+                });
+            }).start();
+            return;
+        }
         if (title == null && titleEdit != null && titleEdit.getParent() != null) title = titleEdit.getText().toString().trim();
         curRec.title = title == null ? "" : title;
         curRec.named = !curRec.title.isEmpty();

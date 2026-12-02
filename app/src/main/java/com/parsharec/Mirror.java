@@ -98,6 +98,18 @@ final class Mirror {
         return ref;
     }
 
+    /** Overwrites the visible copy with the current contents of {@code src} (after audio was added to a recording). */
+    static void replace(Context c, String ref, File src) {
+        try (FileInputStream in = new FileInputStream(src);
+             OutputStream os = ref.startsWith("content:") ? c.getContentResolver().openOutputStream(Uri.parse(ref), "wt")
+                     : new java.io.FileOutputStream(ref)) {
+            if (os != null) copy(in, os);
+            if (!ref.startsWith("content:")) MediaScannerConnection.scanFile(c, new String[]{ref}, null, null);
+        } catch (IOException | RuntimeException ignored) {
+            // The visible copy is a convenience; the app's own copy is already updated.
+        }
+    }
+
     static void delete(Context c, String ref) {
         try {
             if (ref.startsWith("content:")) c.getContentResolver().delete(Uri.parse(ref), null, null);
